@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Aren Simulator</title>
+  <style>
+    :root {
+      --bg:#2b2e3b;
+      --road:#3a3f52;
+      --ui:#f6f7fb;
+      --good:#9ae6b4;
+      --warn:#f56565;
+      --accent:#ffd166;
+    }
+    html, body { height:100%; margin:0; background:var(--bg); font-family:system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; color:var(--ui); }
+    .wrap { display:grid; place-items:center; height:100%; gap:12px; }
+    canvas { background:linear-gradient(#2b2e3b, #1f2230); box-shadow:0 10px 30px rgba(0,0,0,.35); border-radius:14px; }
+    .hud { text-align:center; font-size:14px; opacity:.9; }
+    .hud kbd { background:#0006; padding:2px 6px; border-radius:6px; box-shadow:inset 0 0 0 1px #fff2; }
+    .btns { display:flex; gap:8px; justify-content:center; }
+    .btn { cursor:pointer; background:#ffffff10; border:1px solid #ffffff2a; color:var(--ui); padding:8px 12px; border-radius:10px; font-weight:600; }
+    .btn:hover { background:#ffffff18; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <canvas id="game" width="800" height="600" aria-label="Koyun Ezen Mini Oyun"></canvas>
+    <div class="hud">
+      Ok tuşlarıyla <kbd>←</kbd><kbd>→</kbd> arabayı hareket ettir. Çarpınca koyun ezilir. <kbd>R</kbd>: yeniden başlat, <kbd>P</kbd>: duraklat.
+      <div class="btns">
+        <button class="btn" id="restart">Yeniden Başlat (R)</button>
+        <button class="btn" id="pause">Duraklat/Devam (P)</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    // Oyun durumu
+    const state = {
+      playing: true,
+      score: 0,
+      best: 0,
+      time: 0,
+      sheep: [],
+      particles: [],
+      keys: { left:false, right:false },
+      spawnEvery: 900, // ms
+      lastSpawn: 0,
+      speedBase: 2.2,
+      car: { x: canvas.width/2, y: canvas.height-70, w: 70, h: 35, speed: 6 }
+    };
+
+    // Basit RNG
+    const rand = (a,b) => Math.random()*(b-a)+a;
+
+    function reset() {
+      state.playing = true;
+      state.score = 0;
+      state.time = 0;
+      state.sheep = [];
+      state.particles = [];
+      state.lastSpawn = 0;
+    }
+
+    // Koyun objesi (beyaz daire + basit kulak)
+    function spawnSheep() {
+      const radius = rand(14, 22);
+      const x = rand(radius+20, canvas.width - radius - 20);
+      const speed = state.speedBase + Math.min(6, state.score*0.08) + rand(-0.5,0.5);
+      state.sheep.push({ x, y: -30, r: radius, speed, squished:false });
+    }
+
+    function spawnSplat(x,y) { // ezilme efekti
+      for (let i=0;i<12;i++) {
+        state.particles.push({
+          x, y,
+          vx: rand(-2.8,2.8),
+          vy: rand(-1.5,-0.2),
+          life: rand(260,420)
+        });
+      }
+    }
+
+    // Giriş
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft') state.keys.left = true;
+      if (e.key === 'ArrowRight') state.keys.right = true;
+      if (e.key.toLowerCase() === 'r') reset();
+      if (e.key.toLowerCase() === 'p') state.playing = !state.playing;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowLeft') state.keys.left = false;
+      if (e.key === 'ArrowRight') state.keys.right = false;
+    });
+    document.getElementById('restart').onclick = reset;
+    document.getElementById('pause').onclick = () => state.playing = !state.playing;
+
+    // Çizimler
+    function drawRoad() {
+      const w = canvas.width, h = canvas.height;
+      // Yol
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--road');
+      ctx.fillRect(0,0,w,h);
+      // Şeritler
+      ctx.fillStyle = '#fff8';
+      for (let i=0;i<10;i++) {
+        const segH = 30, gap = 30, y = (i*(segH+gap) + (state.time*0.1)) % (h+segH) - segH;
+        ctx.fillRect(w/2-4, y, 8, segH);
+      }
+      // Kenarlar
+      ctx.fillStyle = '#0005';
+      ctx.fillRect(0,0,10,h);
+      ctx.fillRect(w-10,0,10,h);
+    }
+
+    function drawCar() {
+      const { x,y,w,h } = state.car;
+      const rx = x - w/2, ry = y - h/2;
+      // gövde (yuvarlatılmış dikdörtgen)
+      const r = 12;
+      ctx.fillStyle = '#ffbf3a';
+      ctx.beginPath();
+      ctx.moveTo(rx+r, ry);
+      ctx.lineTo(rx+w-r, ry);
+      ctx.quadraticCurveTo(rx+w, ry, rx+w, ry+r);
+      ctx.lineTo(rx+w, ry+h-r);
+      ctx.quadraticCurveTo(rx+w, ry+h, rx+w-r, ry+h);
+      ctx.lineTo(rx+r, ry+h);
+      ctx.quadraticCurveTo(rx, ry+h, rx, ry+h-r);
+      ctx.lineTo(rx, ry+r);
+      ctx.quadraticCurveTo(rx, ry, rx+r, ry);
+      ctx.closePath();
+      ctx.fill();
+      // kaput çizgisi
+      ctx.strokeStyle = '#00000022';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - w*0.45, y);
+      ctx.lineTo(x + w*0.45, y);
+      ctx.stroke();
+      // camlar
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(x - w*0.28, y - h*0.32, w*0.56, h*0.38);
+      // farlar
+      ctx.fillStyle = '#ffe066';
+      ctx.fillRect(rx + 6, ry + h - 10, 14, 6);
+      ctx.fillRect(rx + w - 20, ry + h - 10, 14, 6);
+      // ızgara
+      ctx.strokeStyle = '#0f172a66';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x - w*0.2, y + h*0.35);
+      ctx.lineTo(x + w*0.2, y + h*0.35);
+      ctx.stroke();
+      // tekerlekler
+      const rWheel = 11;
+      ctx.fillStyle = '#111827';
+      ctx.beginPath(); ctx.arc(x - w*0.32, y + h*0.6, rWheel, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x + w*0.32, y + h*0.6, rWheel, 0, Math.PI*2); ctx.fill();
+      // jant
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath(); ctx.arc(x - w*0.32, y + h*0.6, rWheel*0.45, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x + w*0.32, y + h*0.6, rWheel*0.45, 0, Math.PI*2); ctx.fill();
+    }
+
+    function drawSheep(s) {
+      const fluff = s.r; // ana beden yarıçapı
+      const facing = 1;  // sağa bakan koyun
+      const bodyX = s.x, bodyY = s.y;
+
+      if (s.squished) {
+        // ezilmiş: basık kırmızımsı elips
+        ctx.fillStyle = '#e11d48';
+        ctx.beginPath();
+        ctx.ellipse(bodyX, bodyY + fluff*0.2, fluff*1.2, fluff*0.6, 0, 0, Math.PI*2);
+        ctx.fill();
+        return;
+      }
+
+      // yün: birkaç üst üste daire ile pofuduk görünüm
+      ctx.fillStyle = '#ffffff';
+      const puffs = [
+        [0,0,1],[0.5,-0.2,0.6],[-0.55,-0.15,0.65],[0.4,0.35,0.55],[-0.4,0.35,0.55],[0, -0.4, 0.55]
+      ];
+      puffs.forEach(([dx,dy,scale])=>{
+        ctx.beginPath();
+        ctx.arc(bodyX + dx*fluff*1.2, bodyY + dy*fluff*1.1, fluff*scale, 0, Math.PI*2);
+        ctx.fill();
+      });
+
+      // kafa (koyu gri elips)
+      ctx.fillStyle = '#334155';
+      const headX = bodyX + facing*fluff*0.95;
+      const headY = bodyY - fluff*0.15;
+      ctx.beginPath();
+      ctx.ellipse(headX, headY, fluff*0.55, fluff*0.4, 0, 0, Math.PI*2);
+      ctx.fill();
+
+      // kulak
+      ctx.beginPath();
+      ctx.ellipse(headX + facing*fluff*0.45, headY - fluff*0.25, fluff*0.18, fluff*0.12, 0.2, 0, Math.PI*2);
+      ctx.fill();
+
+      // gözler
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(headX + facing*fluff*0.15, headY - fluff*0.05, fluff*0.08, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#111827';
+      ctx.beginPath(); ctx.arc(headX + facing*fluff*0.18, headY - fluff*0.05, fluff*0.04, 0, Math.PI*2); ctx.fill();
+
+      // bacaklar
+      ctx.fillStyle = '#475569';
+      const legW = Math.max(3, fluff*0.12), legH = fluff*0.8;
+      const legOffsets = [-0.45, -0.15, 0.15, 0.45];
+      legOffsets.forEach(o => {
+        ctx.fillRect(bodyX + o*fluff*0.9 - legW/2, bodyY + fluff*0.8, legW, legH);
+      });
+    }
+
+    function drawParticles(dt) {
+      ctx.fillStyle = '#f56565';
+      for (let i=state.particles.length-1; i>=0; i--) {
+        const p = state.particles[i];
+        p.x += p.vx; p.y += p.vy; p.vy += 0.06; p.life -= dt;
+        ctx.globalAlpha = Math.max(0, Math.min(1, p.life/420));
+        ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI*2); ctx.fill();
+        ctx.globalAlpha = 1;
+        if (p.life <= 0) state.particles.splice(i,1);
+      }
+    }
+
+    function drawUI() {
+      ctx.fillStyle = 'white';
+      ctx.font = '700 20px system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial';
+      ctx.fillText(`Skor: ${state.score}`, 16, 30);
+      ctx.font = '600 14px system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial';
+      ctx.fillText(`En İyi: ${state.best}`, 16, 52);
+
+      if (!state.playing) {
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.fillStyle = 'white';
+        ctx.font = '800 34px system-ui, -apple-system, Segoe UI';
+        ctx.fillText('DURAKLATILDI', canvas.width/2 - 120, canvas.height/2 - 10);
+        ctx.font = '500 16px system-ui, -apple-system, Segoe UI';
+        ctx.fillText('Devam için P', canvas.width/2 - 60, canvas.height/2 + 18);
+      }
+    }
+
+    // Çarpışma kontrolü (daire-dikdörtgen)
+    function collideCircleRect(cx, cy, cr, rx, ry, rw, rh) {
+      const closestX = Math.max(rx, Math.min(cx, rx + rw));
+      const closestY = Math.max(ry, Math.min(cy, ry + rh));
+      const dx = cx - closestX;
+      const dy = cy - closestY;
+      return (dx*dx + dy*dy) <= cr*cr;
+    }
+
+    // Oyun döngüsü
+    let prev = performance.now();
+    function loop(now) {
+      const dt = now - prev; prev = now; state.time += dt;
+
+      // Mantık
+      if (state.playing) {
+        // Araba hareketi
+        if (state.keys.left) state.car.x -= state.car.speed;
+        if (state.keys.right) state.car.x += state.car.speed;
+        state.car.x = Math.max(45, Math.min(canvas.width-45, state.car.x));
+
+        // Koyun doğurma
+        if (now - state.lastSpawn > state.spawnEvery) {
+          state.lastSpawn = now;
+          spawnSheep();
+          // zorluk artışı
+          state.spawnEvery = Math.max(350, state.spawnEvery - 8);
+        }
+
+        // Koyun güncelleme
+        for (let i=state.sheep.length-1; i>=0; i--) {
+          const s = state.sheep[i];
+          s.y += s.speed;
+          // çarpışma
+          if (!s.squished && collideCircleRect(s.x, s.y, s.r, state.car.x - state.car.w/2, state.car.y - state.car.h/2, state.car.w, state.car.h)) {
+            s.squished = true; // işaretle
+            state.score++;
+            state.best = Math.max(state.best, state.score);
+            spawnSplat(s.x, s.y + s.r*0.3);
+          }
+          // ekran dışı
+          if (s.y - s.r > canvas.height + 40) {
+            state.sheep.splice(i,1);
+          }
+        }
+      }
+
+      // Çizim
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      drawRoad();
+      // koyunlar
+      state.sheep.forEach(drawSheep);
+      drawCar();
+      drawParticles(dt);
+      drawUI();
+
+      requestAnimationFrame(loop);
+    }
+
+    // Başlat
+    reset();
+    requestAnimationFrame(loop);
+  })();
+  </script>
+</body>
+</html>
